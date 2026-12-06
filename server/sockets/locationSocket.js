@@ -141,6 +141,18 @@ function initLocationSocket(io) {
       io.to(roomName).emit('ride-status-updated', { status });
     });
 
+
+    // Leader updates destination pin
+    socket.on('ride-destination-change', ({ rideId, destination, dest_lat, dest_lng }) => {
+      if (!rideId || dest_lat == null || dest_lng == null) return;
+      const roomName = `ride_${rideId}`;
+      io.to(roomName).emit('ride-destination-updated', {
+        destination,
+        dest_lat,
+        dest_lng,
+      });
+    });
+
   });
 }
 

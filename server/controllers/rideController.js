@@ -188,3 +188,93 @@ exports.updateRideStatus = async (req, res) => {
     res.status(500).json({ message: 'Failed to update ride status.' });
   }
 };
+
+// Update destination coordinates: leader only
+exports.updateDestination = async (req, res) => {
+  const { rideId } = req.params;
+  const { destination, dest_lat, dest_lng } = req.body;
+  const userId = req.user.id;
+
+  if (dest_lat == null || dest_lng == null) {
+    return res.status(400).json({ message: 'Destination coordinates are required.' });
+  }
+
+  try {
+    const [rides] = await db.query('SELECT creator_id FROM rides WHERE id = ?', [rideId]);
+    if (rides.length === 0) {
+      return res.status(404).json({ message: 'Ride not found.' });
+    }
+
+    if (rides[0].creator_id !== userId) {
+      return res.status(403).json({ message: 'Only the ride leader can set the destination.' });
+    }
+
+    await db.query(
+      'UPDATE rides SET destination = ?, dest_lat = ?, dest_lng = ? WHERE id = ?',
+      [destination || 'Pinned Destination', dest_lat, dest_lng, rideId]
+    );
+
+    res.status(200).json({
+      message: 'Destination updated.',
+      destination: destination || 'Pinned Destination',
+      dest_lat,
+      dest_lng,
+    });
+  } catch (error) {
+    console.error('Update destination error:', error);
+    res.status(500).json({ message: 'Failed to update destination.' });
+  }
+};
+
+// Get active rides and ride history for the logged-in user
+exports.getMyRides = async (req, res) => {
+  const userId = req.user.id;
+
+  try {
+    // 1. Active or Paused rides where the user is currently a member
+    const [activeRides] = await db.query(
+      `SELECT 
+        r.id,
+        r.ride_code,
+        r.name,
+        r.destination,
+        r.status,
+        r.creator_id,
+        r.created_at,
+        u.name AS creator_name,
+        (SELECT COUNT(*) FROM ride_members WHERE ride_id = r.id) AS member_count
+      FROM rides r
+      INNER JOIN ride_members rm ON rm.ride_id = r.id AND rm.user_id = ?
+      INNER JOIN users u ON r.creator_id = u.id
+      WHERE r.status IN ('active', 'paused')
+      ORDER BY r.created_at DESC`,
+      [userId]
+    );
+
+    // 2. Completed or Cancelled rides where the user was a member or the creator
+    const [historyRides] = await db.query(
+      `SELECT DISTINCT
+        r.id,
+        r.ride_code,
+        r.name,
+        r.destination,
+        r.status,
+        r.creator_id,
+        r.created_at,
+        u.name AS creator_name,
+        (SELECT COUNT(*) FROM ride_members WHERE ride_id = r.id) AS member_count
+      FROM rides r
+      LEFT JOIN ride_members rm ON rm.ride_id = r.id AND rm.user_id = ?
+      INNER JOIN users u ON r.creator_id = u.id
+      WHERE r.status IN ('completed', 'cancelled')
+        AND (rm.user_id = ? OR r.creator_id = ?)
+      ORDER BY r.created_at DESC`,
+      [userId, userId, userId]
+    );
+
+    res.status(200).json({ activeRides, historyRides });
+  } catch (error) {
+    console.error('Fetch user rides error:', error);
+    res.status(500).json({ message: 'Failed to load rides.' });
+  }
+};
